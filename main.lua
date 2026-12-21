@@ -12,6 +12,7 @@ import "android.widget.*"
 import "android.text.InputType"
 import "android.view.accessibility.AccessibilityNodeInfo"
 import "java.lang.Runnable"
+import "java.lang.System"
 import "java.net.URL"
 import "java.net.URLEncoder"
 import "java.io.BufferedReader"
@@ -66,9 +67,10 @@ local function applyNearRangeMicExtras(intent)
 end
 
 local function downloadAndInstallUpdate(newCode)
+    local fixedCode = newCode:gsub('^%s*Require%s+"import"', 'require "import"')
     local ok = pcall(function()
         local fos = FileOutputStream(PLUGIN_PATH)
-        local bytes = luajava.bindClass("java.lang.String")(newCode).getBytes("UTF-8")
+        local bytes = luajava.bindClass("java.lang.String")(fixedCode).getBytes("UTF-8")
         fos.write(bytes)
         fos.flush()
         fos.close()
@@ -82,11 +84,14 @@ end
 
 local function checkForPluginUpdate()
     local rawUrl = UPDATE_URL:gsub("https://github.com/", "https://raw.githubusercontent.com/"):gsub("/blob/", "/")
+    rawUrl = rawUrl .. "?t=" .. tostring(System.currentTimeMillis())
     luajava.newInstance("java.lang.Thread", Runnable {
         run = function()
             pcall(function()
                 local conn = URL(rawUrl).openConnection()
                 conn.setRequestProperty("User-Agent", "Mozilla/5.0")
+                conn.setRequestProperty("Cache-Control", "no-cache")
+                conn.setUseCaches(false)
                 conn.setConnectTimeout(5000)
                 conn.setReadTimeout(5000)
                 if conn.getResponseCode() ~= 200 then return end
@@ -1119,4 +1124,254 @@ local function detectStandaloneDigits(text)
         ["تین"]="3", ["تھری"]="3", ["three"]="3",
         ["چار"]="4", ["فور"]="4", ["four"]="4",
         ["پانچ"]="5", ["فائیو"]="5", ["five"]="5",
-        ["چھ"]="6", ["سکس"]="6", ["six
+        ["چھ"]="6", ["سکس"]="6", ["six"]="6",
+        ["سات"]="7", ["سیون"]="7", ["seven"]="7",
+        ["آٹھ"]="8", ["ایٹ"]="8", ["eight"]="8",
+        ["نو"]="9", ["نائن"]="9", ["nine"]="9",
+        ["سٹار"]="*", ["اسٹار"]="*", ["star"]="*",
+        ["ہیش"]="#", ["hash"]="#",
+        ["ڈیش"]="-", ["dash"]="-"
+    }
+    for k, v in pairs(wordToNum) do
+        converted = converted:gsub("%s+" .. k .. "%s+", " " .. v .. " ")
+        converted = converted:gsub(k, v)
+    end
+    local compact = converted:gsub("%s+", "")
+    if compact ~= "" and compact:match("^[0-9%*#%-]+$") then
+        return normalizePakMobileNumber(compact)
+    end
+    return nil
+end
+
+local function triggerAutoSendButton()
+    local root = service.getRootInActiveWindow()
+    if not root then
+        service.asyncSpeak("Send button not found")
+        return
+    end
+    local keywords = { "send", "بھیجیں", "بھیجو", "ارسال", "submit", "post" }
+    local function findAndClick(node)
+        if not node then return false end
+        local desc = tostring(node.getContentDescription() or ""):lower()
+        local txt = tostring(node.getText() or ""):lower()
+        local idName = tostring(node.getViewIdResourceName() or ""):lower()
+        for _, kw in ipairs(keywords) do
+            if desc:find(kw, 1, true) or txt == kw or idName:find(":id/send", 1, true) then
+                if node.isClickable() then
+                    node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    return true
+                else
+                    local p = node.getParent()
+                    while p do
+                        if p.isClickable() then
+                            p.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                            return true
+                        end
+                        p = p.getParent()
+                    end
+                end
+            end
+        end
+        local count = node.getChildCount()
+        for i = 0, count - 1 do
+            local child = node.getChild(i)
+            if child and findAndClick(child) then
+                return true
+            end
+        end
+        return false
+    end
+    if findAndClick(root) then
+        service.asyncSpeak("Sent")
+    else
+        service.asyncSpeak("Send button not found")
+    end
+end
+
+local function extractTrailingSend(text)
+    local s = text:match("^%s*(.-)%s*$") or ""
+    if s == "سینڈ" or s:lower() == "send" then
+        return "", true
+    end
+    if s:find("%s+سینڈ$") then
+        local cleaned = s:gsub("%s+سینڈ$", "", 1):match("^%s*(.-)%s*$") or ""
+        return cleaned, true
+    end
+    if s:lower():find("%s+send$") then
+        local cleaned = s:sub(1, #s - 5):match("^%s*(.-)%s*$") or ""
+        return cleaned, true
+    end
+    return s, false
+end
+
+local function detectCommandAndClean(text)
+    local s = text:match("^%s*(.-)%s*$") or ""
+    local addAutoEmoji = false
+
+    if s:find("^ایموجی%s+") then
+        addAutoEmoji = true
+        s = s:gsub("^ایموجی%s+", "", 1):match("^%s*(.-)%s*$") or ""
+    elseif s:find("^ای موجی%s+") then
+        addAutoEmoji = true
+        s = s:gsub("^ای موجی%s+", "", 1):match("^%s*(.-)%s*$") or ""
+    elseif s:find("^اے موجی%s+") then
+        addAutoEmoji = true
+        s = s:gsub("^اے موجی%s+", "", 1):match("^%s*(.-)%s*$") or ""
+    elseif s:lower():find("^emoji%s+") then
+        addAutoEmoji = true
+        s = s:sub(7):match("^%s*(.-)%s*$") or ""
+    end
+
+    local lower = s:lower()
+
+    if s:find("^سوال عربی%s+") then
+        return "qa_ar", (s:gsub("^سوال عربی%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^sawal arabi%s+") or lower:find("^question in arabic%s+") then
+        local cleaned = s:gsub("^[Ss]awal [Aa]rabi%s+", "", 1):gsub("^[Qq]uestion in [Aa]rabic%s+", "", 1)
+        return "qa_ar", (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif s:find("^سوال انگلش%s+") or s:find("^سوال انگریزی%s+") then
+        local cleaned = s:gsub("^سوال انگلش%s+", "", 1):gsub("^سوال انگریزی%s+", "", 1)
+        return "qa_en", (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^sawal english%s+") or lower:find("^question in english%s+") then
+        local cleaned = s:gsub("^[Ss]awal [Ee]nglish%s+", "", 1):gsub("^[Qq]uestion in [Ee]nglish%s+", "", 1)
+        return "qa_en", (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif s:find("^سوال اردو%s+") then
+        return "qa_ur", (s:gsub("^سوال اردو%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif s:find("^سوال%s+") then
+        return "qa_ur", (s:gsub("^سوال%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^sawal urdu%s+") or lower:find("^sawal%s+") then
+        local cleaned = s:gsub("^[Ss]awal [Uu]rdu%s+", "", 1):gsub("^[Ss]awal%s+", "", 1)
+        return "qa_ur", (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    end
+
+    if s:find("^اردو%s+") then
+        return "urdu", (s:gsub("^اردو%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^urdu%s+") then
+        return "urdu", (s:sub(6):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif s:find("^انگلش%s+") or s:find("^انگریزی%s+") then
+        local cleaned = s:gsub("^انگلش%s+", "", 1):gsub("^انگریزی%s+", "", 1)
+        return "english", (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^english%s+") then
+        return "english", (s:sub(9):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif s:find("^عربی%s+") then
+        return "arabic", (s:gsub("^عربی%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^arabic%s+") then
+        return "arabic", (s:sub(8):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif s:find("^رومن%s+") then
+        return "roman", (s:gsub("^رومن%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^roman%s+") then
+        return "roman", (s:sub(7):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    end
+
+    local savedDefault = tostring(prefs.getString("default_lang", "roman"))
+    if savedDefault == "" then savedDefault = "roman" end
+    return savedDefault, s, addAutoEmoji
+end
+
+local function processSpokenText(rawText)
+    if not rawText or rawText == "" then return "", false end
+
+    local pureDigits = detectStandaloneDigits(rawText)
+    if pureDigits then
+        return pureDigits, false
+    end
+
+    local mode, cleanInput, addAutoEmoji = detectCommandAndClean(rawText)
+    local safeText = applyPunctuation(cleanInput)
+
+    local finalOutput = safeText
+    if mode == "qa_ar" then
+        finalOutput = askGeminiQA(safeText, "ar", addAutoEmoji)
+    elseif mode == "qa_en" then
+        finalOutput = askGeminiQA(safeText, "en", addAutoEmoji)
+    elseif mode == "qa_ur" then
+        finalOutput = askGeminiQA(safeText, "ur", addAutoEmoji)
+    elseif mode == "urdu" then
+        finalOutput = addAutoEmoji and addAutoEmojiToUrdu(safeText) or safeText
+    elseif mode == "english" then
+        finalOutput = fetchGoogleTranslate(safeText, "en", addAutoEmoji) or safeText
+    elseif mode == "arabic" then
+        finalOutput = fetchGoogleTranslate(safeText, "ar", addAutoEmoji) or safeText
+    else
+        local romanRes = fetchGoogleRoman(safeText, addAutoEmoji)
+        if romanRes then
+            finalOutput = romanRes
+        else
+            local offlineRes = offlineUrduToRoman(safeText)
+            finalOutput = addAutoEmoji and (offlineRes .. getOfflineMoodEmoji(safeText)) or offlineRes
+        end
+    end
+
+    finalOutput = finalOutput:gsub(" +", " "):match("^%s*(.-)%s*$") or finalOutput
+    return finalOutput, addAutoEmoji
+end
+
+local recognizer = SpeechRecognizer.createSpeechRecognizer(context)
+_G.MY_VOICE_REC = recognizer
+
+local intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ur-PK")
+applyNearRangeMicExtras(intent)
+
+local mainMaxRms = -100
+
+recognizer.setRecognitionListener(RecognitionListener {
+    onReadyForSpeech = function()
+        mainMaxRms = -100
+        service.asyncSpeak("Bolein")
+    end,
+    onRmsChanged = function(rmsdB)
+        if rmsdB > mainMaxRms then
+            mainMaxRms = rmsdB
+        end
+    end,
+    onResults = function(results)
+        if mainMaxRms < 4.5 then
+            pcall(function() recognizer.destroy() end)
+            _G.MY_VOICE_REC = nil
+            return
+        end
+        local matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+        if matches and matches.size() > 0 then
+            local spoken = tostring(matches.get(0)):match("^%s*(.-)%s*$") or ""
+            if not matchDirectVoiceShortcut(spoken) then
+                local textWithoutSend, shouldSend = extractTrailingSend(spoken)
+                if textWithoutSend == "" and shouldSend then
+                    triggerAutoSendButton()
+                else
+                    luajava.newInstance("java.lang.Thread", Runnable {
+                        run = function()
+                            local finalOutput, hadEmoji = processSpokenText(textWithoutSend)
+                            handler.post(Runnable {
+                                run = function()
+                                    local activeNode = service.getEditText() or editText
+                                    if activeNode then
+                                        service.insertText(activeNode, finalOutput)
+                                        local announce = buildSpokenAnnouncement(finalOutput, hadEmoji)
+                                        service.asyncSpeak(announce)
+                                        if shouldSend then
+                                            runDelayed(600, function()
+                                                triggerAutoSendButton()
+                                            end)
+                                        end
+                                    end
+                                end
+                            })
+                        end
+                    }).start()
+                end
+            end
+        end
+        pcall(function() recognizer.destroy() end)
+        _G.MY_VOICE_REC = nil
+    end,
+    onError = function()
+        service.asyncSpeak("Dobara koshish karein")
+        pcall(function() recognizer.destroy() end)
+        _G.MY_VOICE_REC = nil
+    end
+})
+
+recognizer.startListening(intent)
+return true

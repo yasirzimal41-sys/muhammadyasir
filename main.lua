@@ -20,9 +20,18 @@ import "java.io.InputStreamReader"
 import "java.io.FileOutputStream"
 import "org.json.JSONArray"
 
-local CURRENT_VERSION = "1.1"
-local UPDATE_URL = "https://raw.githubusercontent.com/yasirzimal41-sys/muhammadyasir/main/main.lua"
-local PLUGIN_PATH = "/storage/emulated/0/解说/Plugins/Urdu to English typing/main.lua"
+local CURRENT_VERSION = "1.3"
+local UPDATE_URL = "https://github.com/yasirzimal41-sys/muhammadyasir/blob/main/main.lua"
+
+local function getCurrentScriptPath()
+    local info = debug.getinfo(1, "S")
+    if info and info.source and info.source:sub(1, 1) == "@" then
+        return info.source:sub(2)
+    end
+    return "/storage/emulated/0/解说/Plugins/Urdu to English typing/main.lua"
+end
+
+local PLUGIN_PATH = getCurrentScriptPath()
 
 if _G.MY_VOICE_REC then pcall(function() _G.MY_VOICE_REC.destroy() end) _G.MY_VOICE_REC = nil end
 if _G.MY_ACTIVE_DIALOG then pcall(function() _G.MY_ACTIVE_DIALOG.dismiss() end) _G.MY_ACTIVE_DIALOG = nil end
@@ -51,9 +60,7 @@ end
 local function normalizePakMobileNumber(numStr)
     if not numStr or numStr == "" then return numStr end
     local s = numStr
-    if s:sub(1, 1) ~= "0" then
-        s = "0" .. s
-    end
+    if s:sub(1, 1) ~= "0" then s = "0" .. s end
     if #s == 10 and s:match("^03%d%d%d%d%d%d%d%d$") then
         s = s:sub(1, 4) .. "0" .. s:sub(5)
     end
@@ -110,14 +117,13 @@ local function checkForPluginUpdate()
                     handler.post(Runnable {
                         run = function()
                             local builder = AlertDialog.Builder(service)
-                            builder.setTitle("Update Available")
-                            builder.setMessage("A new version (v" .. remoteVer .. ") is available. Would you like to update now?")
-                            builder.setPositiveButton("Update", function()
-                                downloadAndInstallUpdate(remoteCode)
-                            end)
+                            builder.setTitle("New Update Available (v" .. remoteVer .. ")")
+                            builder.setMessage("A new version of the plugin is available. Would you like to update now?")
+                            builder.setPositiveButton("Update Now", function() downloadAndInstallUpdate(remoteCode) end)
+                            builder.setNeutralButton("Later", nil)
                             builder.setNegativeButton("Not Now", nil)
                             showSafeDialog(builder)
-                            service.asyncSpeak("Update Available")
+                            service.asyncSpeak("New update available")
                         end
                     })
                 end
@@ -142,9 +148,7 @@ local function openSetApiKeyDialog()
             inputField.setHint("Paste Gemini API Key here")
             inputField.setInputType(InputType.TYPE_CLASS_TEXT)
             local existingKey = getGeminiApiKey()
-            if existingKey ~= "" then
-                inputField.setText(existingKey)
-            end
+            if existingKey ~= "" then inputField.setText(existingKey) end
             layout.addView(inputField)
 
             local builder = AlertDialog.Builder(uiCtx)
@@ -155,17 +159,13 @@ local function openSetApiKeyDialog()
                 if val ~= "" then
                     prefs.edit().putString("gemini_api_key", val).apply()
                     service.asyncSpeak("API Key saved")
-                    runDelayed(300, function()
-                        openApiKeySettingsMenu()
-                    end)
+                    runDelayed(300, function() openApiKeySettingsMenu() end)
                 else
                     service.asyncSpeak("Please paste a valid API Key")
                 end
             end)
             builder.setNegativeButton("Back", function()
-                runDelayed(200, function()
-                    openApiKeySettingsMenu()
-                end)
+                runDelayed(200, function() openApiKeySettingsMenu() end)
             end)
             showSafeDialog(builder)
             service.asyncSpeak("Set API Key. Paste your key in the box")
@@ -177,16 +177,14 @@ local function testSavedApiKey()
     local key = getGeminiApiKey()
     if key == "" then
         service.asyncSpeak("No API Key saved. Please set API Key first")
-        runDelayed(300, function()
-            openSetApiKeyDialog()
-        end)
+        runDelayed(300, function() openSetApiKeyDialog() end)
         return
     end
     service.asyncSpeak("Testing API Key, please wait")
     luajava.newInstance("java.lang.Thread", Runnable {
         run = function()
             local ok, codeOrErr = pcall(function()
-                local urlStr = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" .. key
+                local urlStr = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" .. key
                 local conn = URL(urlStr).openConnection()
                 conn.setRequestMethod("POST")
                 conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
@@ -202,11 +200,7 @@ local function testSavedApiKey()
                 out.close()
 
                 local respCode = conn.getResponseCode()
-                if respCode == 200 then
-                    return "OK"
-                else
-                    return "HTTP " .. tostring(respCode)
-                end
+                if respCode == 200 then return "OK" else return "HTTP " .. tostring(respCode) end
             end)
             handler.post(Runnable {
                 run = function()
@@ -216,13 +210,11 @@ local function testSavedApiKey()
                         builder.setMessage("API Key is valid and working properly.")
                         service.asyncSpeak("API Key is valid and working properly")
                     else
-                        builder.setMessage("API Key test failed. Please check your key or internet connection. (" .. tostring(codeOrErr) .. ")")
+                        builder.setMessage("API Key test failed. Check your key or internet. (" .. tostring(codeOrErr) .. ")")
                         service.asyncSpeak("API Key is invalid or not working")
                     end
                     builder.setPositiveButton("OK", function()
-                        runDelayed(200, function()
-                            openApiKeySettingsMenu()
-                        end)
+                        runDelayed(200, function() openApiKeySettingsMenu() end)
                     end)
                     showSafeDialog(builder)
                 end
@@ -245,21 +237,13 @@ openApiKeySettingsMenu = function()
         run = function()
             local currentKey = getGeminiApiKey()
             local statusLabel = (currentKey ~= "") and "API Key Settings (Saved)" or "API Key Settings (Not Set)"
-            local menuOptions = {
-                "Set API Key",
-                "Test API Key",
-                "Create API Key"
-            }
+            local menuOptions = { "Set API Key", "Test API Key", "Create API Key" }
             local builder = AlertDialog.Builder(service)
             builder.setTitle(statusLabel)
             builder.setItems(menuOptions, function(dialog, which)
-                if which == 0 then
-                    openSetApiKeyDialog()
-                elseif which == 1 then
-                    testSavedApiKey()
-                elseif which == 2 then
-                    openCreateApiKeyUrl()
-                end
+                if which == 0 then openSetApiKeyDialog()
+                elseif which == 1 then testSavedApiKey()
+                elseif which == 2 then openCreateApiKeyUrl() end
             end)
             builder.setPositiveButton("OK", nil)
             showSafeDialog(builder)
@@ -301,7 +285,14 @@ end
 
 local function getOfflineMoodEmoji(text)
     local s = (text or ""):lower()
-    if s:find("سالگرہ") or s:find("مبارک") or s:find("mubarak") or s:find("birthday") then
+    if s:find("مر") or s:find("فوت") or s:find("انتقال") or s:find("وفات") or s:find("موت")
+        or s:find("died") or s:find("death") or s:find("passed away") or s:find("mar gaya") or s:find("mar gayi") then
+        return " 😭💔"
+    elseif s:find("اداس") or s:find("افسوس") or s:find("دکھ") or s:find("بیمار") or s:find("چوٹ")
+        or s:find("درد") or s:find("تکلیف") or s:find("رونا") or s:find("رو ") or s:find("ٹوٹ") or s:find("کھو")
+        or s:find("sad") or s:find("sorry") or s:find("معذرت") or s:find("pain") or s:find("sick") then
+        return " 😢"
+    elseif s:find("سالگرہ") or s:find("مبارک") or s:find("mubarak") or s:find("birthday") then
         return " 🎂🎉"
     elseif s:find("شکریہ") or s:find("جزاک") or s:find("shukriya") or s:find("thank") or s:find("دعا") or s:find("dua") then
         return " 🙏🤲"
@@ -309,14 +300,14 @@ local function getOfflineMoodEmoji(text)
         return " ❤️"
     elseif s:find("ہنسی") or s:find("لطیفہ") or s:find("funny") or s:find("haha") then
         return " 😂"
-    elseif s:find("اداس") or s:find("افسوس") or s:find("دکھ") or s:find("sad") or s:find("sorry") or s:find("معذرت") then
-        return " 😢"
     elseif s:find("غصہ") or s:find("angry") then
         return " 😡"
     elseif s:find("السلام") or s:find("سلام") or s:find("salam") or s:find("hello") or s:find("hi") then
         return " 👋😊"
+    elseif s:find("خوش") or s:find("اچھا") or s:find("اچھی") or s:find("happy") or s:find("good") or s:find("great") then
+        return " 😊"
     end
-    return " 😊"
+    return ""
 end
 
 local function deleteItemFromList(singleKey, listKey, itemToDelete)
@@ -401,22 +392,25 @@ end
 
 local function extractPureDigitsOrUssd(text, keepDashes, normalizePhone)
     local s = " " .. (text or ""):lower() .. " "
+    s = s:gsub("double%s+(%w+)", "%1 %1")
+    s = s:gsub("triple%s+(%w+)", "%1 %1 %1")
     local numWords = {
-        ["صفر"]="0", ["زیرو"]="0", ["zero"]="0",
-        ["ایک"]="1", ["ون"]="1", ["one"]="1",
-        ["دو"]="2", ["ٹو"]="2", ["two"]="2",
-        ["تین"]="3", ["تھری"]="3", ["three"]="3",
-        ["چار"]="4", ["فور"]="4", ["four"]="4",
+        ["صفر"]="0", ["زیرو"]="0", ["zero"]="0", ["oh"]="0", ["o"]="0",
+        ["ایک"]="1", ["ون"]="1", ["one"]="1", ["won"]="1",
+        ["دو"]="2", ["ٹو"]="2", ["two"]="2", ["to"]="2", ["too"]="2",
+        ["تین"]="3", ["تھری"]="3", ["three"]="3", ["tree"]="3", ["free"]="3",
+        ["چار"]="4", ["فور"]="4", ["four"]="4", ["for"]="4",
         ["پانچ"]="5", ["فائیو"]="5", ["five"]="5",
-        ["چھ"]="6", ["سکس"]="6", ["six"]="6",
+        ["چھ"]="6", ["سکس"]="6", ["six"]="6", ["sex"]="6",
         ["سات"]="7", ["سیون"]="7", ["seven"]="7",
-        ["آٹھ"]="8", ["ایٹ"]="8", ["eight"]="8",
+        ["آٹھ"]="8", ["ایٹ"]="8", ["eight"]="8", ["ate"]="8",
         ["نو"]="9", ["نائن"]="9", ["nine"]="9",
         ["سٹار"]="*", ["اسٹار"]="*", ["star"]="*",
         ["ہیش"]="#", ["hash"]="#",
         ["ڈیش"]="-", ["dash"]="-"
     }
     for k, v in pairs(numWords) do
+        s = s:gsub("%f[%w]" .. k .. "%f[%W]", v)
         s = s:gsub(k, v)
     end
     local pattern = keepDashes and "[^0-9%*#%-]" or "[^0-9%*#]"
@@ -475,6 +469,8 @@ local function openFieldEditorDialog(titleText, singleKey, listKey, modeType)
                 local intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-US")
+                intent.putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, true)
                 applyNearRangeMicExtras(intent)
                 local maxRms = -100
                 rec.setRecognitionListener(RecognitionListener {
@@ -544,7 +540,12 @@ local function startDialerVoiceTyping()
             local dialIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             dialIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             dialIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
-            applyNearRangeMicExtras(dialIntent)
+            dialIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-US")
+            dialIntent.putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, true)
+            dialIntent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            dialIntent.putExtra("android.speech.extra.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 1800)
+            dialIntent.putExtra("android.speech.extra.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 1500)
+            dialIntent.putExtra("android.speech.extra.SPEECH_INPUT_MINIMUM_LENGTH_MILLIS", 800)
             local maxRms = -100
             dialRec.setRecognitionListener(RecognitionListener {
                 onReadyForSpeech = function()
@@ -563,18 +564,26 @@ local function startDialerVoiceTyping()
                         return
                     end
                     local matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    local formatted = ""
                     if matches and matches.size() > 0 then
-                        local spoken = tostring(matches.get(0))
-                        local formatted = extractPureDigitsOrUssd(spoken, false, true)
-                        if formatted ~= "" then
-                            local activeNode = service.getEditText() or editText
-                            if activeNode then
-                                service.insertText(activeNode, formatted)
-                                service.asyncSpeak("Typed, " .. formatted)
+                        for i = 0, matches.size() - 1 do
+                            local candidate = extractPureDigitsOrUssd(tostring(matches.get(i)), false, true)
+                            if #candidate == 11 then
+                                formatted = candidate
+                                break
+                            elseif #candidate > #formatted then
+                                formatted = candidate
                             end
-                        else
-                            service.asyncSpeak("Number samajh nahi aaya")
                         end
+                    end
+                    if formatted ~= "" then
+                        local activeNode = service.getEditText() or editText
+                        if activeNode then
+                            service.insertText(activeNode, formatted)
+                            service.asyncSpeak("Typed, " .. formatted)
+                        end
+                    else
+                        service.asyncSpeak("Number samajh nahi aaya")
                     end
                     pcall(function() dialRec.destroy() end)
                     _G.MY_VOICE_REC = nil
@@ -617,11 +626,7 @@ local function openDefaultLanguageDialog()
 end
 
 local function openPhoneNumbersMenu()
-    openSavedListDialog(
-        "Phone Numbers",
-        "saved_phone",
-        "saved_phones_list",
-        "+ Add New Phone Number",
+    openSavedListDialog("Phone Numbers", "saved_phone", "saved_phones_list", "+ Add New Phone Number",
         function(val)
             local activeNode = service.getEditText() or editText
             if activeNode then
@@ -636,11 +641,7 @@ local function openPhoneNumbersMenu()
 end
 
 local function openUssdMenu()
-    openSavedListDialog(
-        "USSD Codes",
-        "saved_ussd",
-        "saved_ussds_list",
-        "+ Add New USSD Code",
+    openSavedListDialog("USSD Codes", "saved_ussd", "saved_ussds_list", "+ Add New USSD Code",
         function(val)
             local activeNode = service.getEditText() or editText
             if activeNode then
@@ -655,11 +656,7 @@ local function openUssdMenu()
 end
 
 local function openGmailMenu()
-    openSavedListDialog(
-        "Gmail Addresses",
-        "saved_gmail",
-        "saved_gmails_list",
-        "+ Add New Gmail",
+    openSavedListDialog("Gmail Addresses", "saved_gmail", "saved_gmails_list", "+ Add New Gmail",
         function(val)
             local activeNode = service.getEditText() or editText
             if activeNode then
@@ -674,11 +671,7 @@ local function openGmailMenu()
 end
 
 local function openCnicMenu()
-    openSavedListDialog(
-        "CNIC Numbers",
-        "saved_cnic",
-        "saved_cnics_list",
-        "+ Add New CNIC",
+    openSavedListDialog("CNIC Numbers", "saved_cnic", "saved_cnics_list", "+ Add New CNIC",
         function(val)
             local activeNode = service.getEditText() or editText
             if activeNode then
@@ -693,11 +686,7 @@ local function openCnicMenu()
 end
 
 local function openEasyPaisaMenu()
-    openSavedListDialog(
-        "EasyPaisa PINs",
-        "saved_ep_pin",
-        "saved_ep_pins_list",
-        "+ Add EasyPaisa PIN",
+    openSavedListDialog("EasyPaisa PINs", "saved_ep_pin", "saved_ep_pins_list", "+ Add EasyPaisa PIN",
         function(val)
             local activeNode = service.getEditText() or editText
             if activeNode then
@@ -712,11 +701,7 @@ local function openEasyPaisaMenu()
 end
 
 local function openJazzCashMenu()
-    openSavedListDialog(
-        "JazzCash PINs",
-        "saved_jc_pin",
-        "saved_jc_pins_list",
-        "+ Add JazzCash PIN",
+    openSavedListDialog("JazzCash PINs", "saved_jc_pin", "saved_jc_pins_list", "+ Add JazzCash PIN",
         function(val)
             local activeNode = service.getEditText() or editText
             if activeNode then
@@ -818,7 +803,7 @@ local function matchDirectVoiceShortcut(spokenText)
     end
 
     if low == "cnic" or low == "c n i c" or low == "my cnic" or low == "cnic number" or low == "cnic numbers" or low == "id card" or low == "my id card" or low == "nic" or low == "my nic"
-        or clean == "شناختی کارڈ" or clean == "سی این آئی سی" or clean == "سی این ائی سی" or clean == "سی این آئی سی" or clean == "مائی سی این آئی سی" or clean == "مائی سی این ائی سی" or clean == "میرا شناختی کارڈ" or clean == "این آئی سی" or clean == "این ائی سی" or clean == "سینک" then
+        or clean == "شناختی کارڈ" or clean == "سی این آئی سی" or clean == "سی این ائی سی" or clean == "مائی سی این آئی سی" or clean == "مائی سی این ائی سی" or clean == "میرا شناختی کارڈ" or clean == "این آئی سی" or clean == "این ائی سی" or clean == "سینک" then
         openCnicMenu()
         return true
     end
@@ -836,12 +821,12 @@ local function fetchGeminiAI(promptText)
     local apiKey = getGeminiApiKey()
     if apiKey == "" then return nil end
     local ok, res = pcall(function()
-        local urlStr = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" .. apiKey
+        local urlStr = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" .. apiKey
         local conn = URL(urlStr).openConnection()
         conn.setRequestMethod("POST")
         conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-        conn.setConnectTimeout(7000)
-        conn.setReadTimeout(7000)
+        conn.setConnectTimeout(10000)
+        conn.setReadTimeout(10000)
         conn.setDoOutput(true)
 
         local safePrompt = promptText:gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("\n", " "):gsub("\r", "")
@@ -880,15 +865,20 @@ local function fetchGeminiAI(promptText)
     return nil
 end
 
-local function askGeminiQA(questionText, targetLang, addAutoEmoji)
+local function askGeminiQA(questionText, targetLang, addAutoEmoji, isDetailed)
     local emojiNote = addAutoEmoji and " Also add 1 suitable mood emoji at the end of the answer." or " Do NOT add emojis."
+    local detailNote = isDetailed
+        and "Provide a comprehensive, detailed, and well-explained answer covering all important points clearly in simple paragraphs."
+        or "Provide a concise, short, and direct answer (1 to 2 sentences)."
     local prompt = ""
     if targetLang == "ar" then
-        prompt = "Translate the user's question into clear Arabic and write a concise, accurate answer in Arabic. Format strictly on two lines:\nالسؤال: [Arabic question]\nالجواب: [Arabic answer]" .. emojiNote .. "\nNo markdown, no asterisks, no extra commentary. User input: " .. questionText
+        prompt = "Translate the user's question into clear Arabic and write the answer in Arabic. " .. detailNote .. " Format strictly starting with: السؤال: [Arabic question] on line 1 and الجواب: [Arabic answer] on line 2." .. emojiNote .. " No markdown, no asterisks, no bullet symbols, no extra commentary. User input: " .. questionText
     elseif targetLang == "en" then
-        prompt = "Translate the user's question into clear English and write a concise, accurate answer in English. Format strictly on two lines:\nQuestion: [English question]\nAnswer: [English answer]" .. emojiNote .. "\nNo markdown, no asterisks, no extra commentary. User input: " .. questionText
+        prompt = "Translate the user's question into clear English and write the answer in English. " .. detailNote .. " Format strictly starting with: Question: [English question] on line 1 and Answer: [English answer] on line 2." .. emojiNote .. " No markdown, no asterisks, no bullet symbols, no extra commentary. User input: " .. questionText
+    elseif targetLang == "roman" then
+        prompt = "Convert the user's question into clear, natural Pakistani Roman Urdu (written in English alphabet, like 'Pakistan ka darul hukumat kya hai?') and write the answer in clear Pakistani Roman Urdu. " .. detailNote .. " Format strictly starting with: Sawal: [Roman Urdu question] on line 1 and Jawab: [Roman Urdu answer] on line 2." .. emojiNote .. " No Urdu script, no markdown, no asterisks, no bullet symbols, no extra commentary. User input: " .. questionText
     else
-        prompt = "Write the user's question in clear Urdu and provide a concise, accurate answer in Urdu. Format strictly on two lines:\nسوال: [Urdu question]\nجواب: [Urdu answer]" .. emojiNote .. "\nNo markdown, no asterisks, no extra commentary. User input: " .. questionText
+        prompt = "Write the user's question in clear Urdu and provide the answer in Urdu. " .. detailNote .. " Format strictly starting with: سوال: [Urdu question] on line 1 and جواب: [Urdu answer] on line 2." .. emojiNote .. " No markdown, no asterisks, no bullet symbols, no extra commentary. User input: " .. questionText
     end
     local aiRes = fetchGeminiAI(prompt)
     if aiRes then return aiRes end
@@ -934,7 +924,7 @@ local function fetchGoogleTranslate(text, targetLang, addAutoEmoji)
 end
 
 local function fetchGoogleRoman(urduText, addAutoEmoji)
-    local emojiInst = addAutoEmoji and " Also append 1 or 2 appropriate mood emojis at the very end based on the sentence tone (e.g. 😊, ❤️, 😂, 🙏, 😢, 🎂🎉)." or " Do NOT add any extra emojis."
+    local emojiInst = addAutoEmoji and " Also append 1 or 2 appropriate mood emojis at the very end based on the sentence tone." or " Do NOT add any extra emojis."
     local prompt = "Convert this Urdu text into natural, everyday Pakistani Roman Urdu (like WhatsApp messages, e.g., 'Assalam o Alaikum kya haal hai aap ka'), preserving any punctuation marks (.,?)." .. emojiInst .. " Return ONLY the Roman Urdu text without quotes or explanation: " .. urduText
     local aiRes = fetchGeminiAI(prompt)
     if aiRes then return aiRes end
@@ -986,8 +976,9 @@ local function buildSpokenAnnouncement(finalText, hadEmojiCommand)
         ["😞"] = "Sad face", ["😡"] = "Angry face", ["🎂"] = "Birthday cake",
         ["🎉"] = "Party popper", ["👋"] = "Waving hand", ["🌹"] = "Rose",
         ["👍"] = "Thumbs up", ["😍"] = "Heart eyes", ["🥰"] = "Smiling face with hearts",
-        ["😭"] = "Loudly crying face", ["🔥"] = "Fire", ["✨"] = "Sparkles",
-        ["🤖"] = "Robot", ["⚙️"] = "Gear", ["🐱"] = "Cat face", ["🐈"] = "Cat"
+        ["😭"] = "Loudly crying face", ["💔"] = "Broken heart", ["🔥"] = "Fire",
+        ["✨"] = "Sparkles", ["🤖"] = "Robot", ["⚙️"] = "Gear",
+        ["🐱"] = "Cat face", ["🐈"] = "Cat"
     }
     local foundNames = {}
     for em, name in pairs(emojiNames) do
@@ -1204,6 +1195,21 @@ local function extractTrailingSend(text)
     return s, false
 end
 
+local function getDefaultQuestionMode(isLong)
+    local savedDef = tostring(prefs.getString("default_lang", "roman"))
+    if savedDef == "" then savedDef = "roman" end
+    local suffix = isLong and "_long" or ""
+    if savedDef == "english" then
+        return "qa_en" .. suffix
+    elseif savedDef == "arabic" then
+        return "qa_ar" .. suffix
+    elseif savedDef == "urdu" then
+        return "qa_ur" .. suffix
+    else
+        return "qa_roman" .. suffix
+    end
+end
+
 local function detectCommandAndClean(text)
     local s = text:match("^%s*(.-)%s*$") or ""
     local addAutoEmoji = false
@@ -1224,6 +1230,62 @@ local function detectCommandAndClean(text)
 
     local lower = s:lower()
 
+    if s:find("^تفصیلی سوال عربی%s+") then
+        return "qa_ar_long", (s:gsub("^تفصیلی سوال عربی%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^tafseeli sawal arabi%s+") or lower:find("^detailed question in arabic%s+") then
+        local cleaned = s:gsub("^[Tt]afseeli [Ss]awal [Aa]rabi%s+", "", 1):gsub("^[Dd]etailed [Qq]uestion in [Aa]rabic%s+", "", 1)
+        return "qa_ar_long", (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif s:find("^تفصیلی سوال انگلش%s+") or s:find("^تفصیلی سوال انگریزی%s+") then
+        local cleaned = s:gsub("^تفصیلی سوال انگلش%s+", "", 1):gsub("^تفصیلی سوال انگریزی%s+", "", 1)
+        return "qa_en_long", (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^tafseeli sawal english%s+") or lower:find("^detailed question in english%s+") then
+        local cleaned = s:gsub("^[Tt]afseeli [Ss]awal [Ee]nglish%s+", "", 1):gsub("^[Dd]etailed [Qq]uestion in [Ee]nglish%s+", "", 1)
+        return "qa_en_long", (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif s:find("^تفصیلی سوال رومن%s+") then
+        return "qa_roman_long", (s:gsub("^تفصیلی سوال رومن%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^tafseeli sawal roman%s+") or lower:find("^detailed question in roman%s+") then
+        local cleaned = s:gsub("^[Tt]afseeli [Ss]awal [Rr]oman%s+", "", 1):gsub("^[Dd]etailed [Qq]uestion in [Rr]oman%s+", "", 1)
+        return "qa_roman_long", (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif s:find("^تفصیلی سوال اردو%s+") then
+        return "qa_ur_long", (s:gsub("^تفصیلی سوال اردو%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^tafseeli sawal urdu%s+") or lower:find("^detailed question in urdu%s+") then
+        local cleaned = s:gsub("^[Tt]afseeli [Ss]awal [Uu]rdu%s+", "", 1):gsub("^[Dd]etailed [Qq]uestion in [Uu]rdu%s+", "", 1)
+        return "qa_ur_long", (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif s:find("^تفصیلی سوال%s+") then
+        return getDefaultQuestionMode(true), (s:gsub("^تفصیلی سوال%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^tafseeli sawal%s+") or lower:find("^detailed question%s+") then
+        local cleaned = s:gsub("^[Tt]afseeli [Ss]awal%s+", "", 1):gsub("^[Dd]etailed [Qq]uestion%s+", "", 1)
+        return getDefaultQuestionMode(true), (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    end
+
+    if s:find("^مختصر سوال عربی%s+") then
+        return "qa_ar", (s:gsub("^مختصر سوال عربی%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^mukhtasar sawal arabi%s+") or lower:find("^short question in arabic%s+") then
+        local cleaned = s:gsub("^[Mm]ukhtasar [Ss]awal [Aa]rabi%s+", "", 1):gsub("^[Ss]hort [Qq]uestion in [Aa]rabic%s+", "", 1)
+        return "qa_ar", (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif s:find("^مختصر سوال انگلش%s+") or s:find("^مختصر سوال انگریزی%s+") then
+        local cleaned = s:gsub("^مختصر سوال انگلش%s+", "", 1):gsub("^مختصر سوال انگریزی%s+", "", 1)
+        return "qa_en", (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^mukhtasar sawal english%s+") or lower:find("^short question in english%s+") then
+        local cleaned = s:gsub("^[Mm]ukhtasar [Ss]awal [Ee]nglish%s+", "", 1):gsub("^[Ss]hort [Qq]uestion in [Ee]nglish%s+", "", 1)
+        return "qa_en", (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif s:find("^مختصر سوال رومن%s+") then
+        return "qa_roman", (s:gsub("^مختصر سوال رومن%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^mukhtasar sawal roman%s+") or lower:find("^short question in roman%s+") then
+        local cleaned = s:gsub("^[Mm]ukhtasar [Ss]awal [Rr]oman%s+", "", 1):gsub("^[Ss]hort [Qq]uestion in [Rr]oman%s+", "", 1)
+        return "qa_roman", (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif s:find("^مختصر سوال اردو%s+") then
+        return "qa_ur", (s:gsub("^مختصر سوال اردو%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^mukhtasar sawal urdu%s+") or lower:find("^short question in urdu%s+") then
+        local cleaned = s:gsub("^[Mm]ukhtasar [Ss]awal [Uu]rdu%s+", "", 1):gsub("^[Ss]hort [Qq]uestion in [Uu]rdu%s+", "", 1)
+        return "qa_ur", (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif s:find("^مختصر سوال%s+") then
+        return getDefaultQuestionMode(false), (s:gsub("^مختصر سوال%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^mukhtasar sawal%s+") or lower:find("^short question%s+") then
+        local cleaned = s:gsub("^[Mm]ukhtasar [Ss]awal%s+", "", 1):gsub("^[Ss]hort [Qq]uestion%s+", "", 1)
+        return getDefaultQuestionMode(false), (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    end
+
     if s:find("^سوال عربی%s+") then
         return "qa_ar", (s:gsub("^سوال عربی%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
     elseif lower:find("^sawal arabi%s+") or lower:find("^question in arabic%s+") then
@@ -1235,13 +1297,21 @@ local function detectCommandAndClean(text)
     elseif lower:find("^sawal english%s+") or lower:find("^question in english%s+") then
         local cleaned = s:gsub("^[Ss]awal [Ee]nglish%s+", "", 1):gsub("^[Qq]uestion in [Ee]nglish%s+", "", 1)
         return "qa_en", (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif s:find("^سوال رومن%s+") then
+        return "qa_roman", (s:gsub("^سوال رومن%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^sawal roman%s+") or lower:find("^question in roman%s+") then
+        local cleaned = s:gsub("^[Ss]awal [Rr]oman%s+", "", 1):gsub("^[Qq]uestion in [Rr]oman%s+", "", 1)
+        return "qa_roman", (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
     elseif s:find("^سوال اردو%s+") then
         return "qa_ur", (s:gsub("^سوال اردو%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
-    elseif s:find("^سوال%s+") then
-        return "qa_ur", (s:gsub("^سوال%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
-    elseif lower:find("^sawal urdu%s+") or lower:find("^sawal%s+") then
-        local cleaned = s:gsub("^[Ss]awal [Uu]rdu%s+", "", 1):gsub("^[Ss]awal%s+", "", 1)
+    elseif lower:find("^sawal urdu%s+") or lower:find("^question in urdu%s+") then
+        local cleaned = s:gsub("^[Ss]awal [Uu]rdu%s+", "", 1):gsub("^[Qq]uestion in [Uu]rdu%s+", "", 1)
         return "qa_ur", (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif s:find("^سوال%s+") then
+        return getDefaultQuestionMode(false), (s:gsub("^سوال%s+", "", 1):match("^%s*(.-)%s*$") or ""), addAutoEmoji
+    elseif lower:find("^sawal%s+") or lower:find("^question%s+") then
+        local cleaned = s:gsub("^[Ss]awal%s+", "", 1):gsub("^[Qq]uestion%s+", "", 1)
+        return getDefaultQuestionMode(false), (cleaned:match("^%s*(.-)%s*$") or ""), addAutoEmoji
     end
 
     if s:find("^اردو%s+") then
@@ -1280,12 +1350,22 @@ local function processSpokenText(rawText)
     local safeText = applyPunctuation(cleanInput)
 
     local finalOutput = safeText
-    if mode == "qa_ar" then
-        finalOutput = askGeminiQA(safeText, "ar", addAutoEmoji)
+    if mode == "qa_ar_long" then
+        finalOutput = askGeminiQA(safeText, "ar", addAutoEmoji, true)
+    elseif mode == "qa_en_long" then
+        finalOutput = askGeminiQA(safeText, "en", addAutoEmoji, true)
+    elseif mode == "qa_roman_long" then
+        finalOutput = askGeminiQA(safeText, "roman", addAutoEmoji, true)
+    elseif mode == "qa_ur_long" then
+        finalOutput = askGeminiQA(safeText, "ur", addAutoEmoji, true)
+    elseif mode == "qa_ar" then
+        finalOutput = askGeminiQA(safeText, "ar", addAutoEmoji, false)
     elseif mode == "qa_en" then
-        finalOutput = askGeminiQA(safeText, "en", addAutoEmoji)
+        finalOutput = askGeminiQA(safeText, "en", addAutoEmoji, false)
+    elseif mode == "qa_roman" then
+        finalOutput = askGeminiQA(safeText, "roman", addAutoEmoji, false)
     elseif mode == "qa_ur" then
-        finalOutput = askGeminiQA(safeText, "ur", addAutoEmoji)
+        finalOutput = askGeminiQA(safeText, "ur", addAutoEmoji, false)
     elseif mode == "urdu" then
         finalOutput = addAutoEmoji and addAutoEmojiToUrdu(safeText) or safeText
     elseif mode == "english" then
